@@ -261,7 +261,18 @@ def lufs_like(x):  # RMS ponderado simples por janelas de 400 ms (só trechos co
     return 10*np.log10(m.mean() + 1e-12)
 MUS_DB = L.get('musDb', -15.0)  # trilha X dB abaixo dos efeitos
 mus *= 10 ** ((lufs_like(sfx) + MUS_DB - lufs_like(mus)) / 20)
-mix = mus * duck[:, None] + sfx
+vox = np.zeros((n, 2))
+for sc, fr, path in L.get('voice', []):
+    with wave.open(path) as w_:
+        v_ = np.frombuffer(w_.readframes(w_.getnframes()), '<i2').astype(float) / 32768
+    add(vox, G(sc, fr), v_, 0, 1.0)
+if L.get('voice'):
+    vox *= 10 ** ((lufs_like(sfx) + L.get('voxDb', 4.0) - lufs_like(vox)) / 20)
+    ve = np.convolve(np.abs(vox).max(1), np.ones(int(.12*SR))/int(.12*SR), 'same')
+    ve = np.convolve((ve > 1e-3).astype(float), np.ones(int(.25*SR))/int(.25*SR), 'same')  # envelope suave da fala
+    mus *= (1 - .6*ve)[:, None]   # trilha cede ~8 dB sob a voz
+    sfx *= (1 - .3*ve)[:, None]   # efeitos cedem ~3 dB
+mix = mus * duck[:, None] + sfx + vox
 s0 = int(G('s3', L['cut'])*SR); s1 = int(G('s3', L['silEnd'])*SR)
 fd = int(.006*SR); mix[s0-fd:s0] *= np.linspace(1, 0, fd)[:, None]; mix[s0:s1] = 0.0
 mix /= np.max(np.abs(mix)) + 1e-9; mix *= .5
