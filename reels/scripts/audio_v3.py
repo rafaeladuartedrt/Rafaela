@@ -119,37 +119,78 @@ def crash(d=.8):
     s = band_noise(d, 900, 300, .7) * env(int(d*SR), .18, .002)
     return s + 1.2*thump(52, d)
 
-# ---------- TRILHA (piano suave + pad, pulso de 0,8 s) ----------
-BEAT = 24 / FPS
+# ---------- TRILHA (pop leve e animado, 150 BPM no grid de 12 frames) ----------
+BEAT = 12 / FPS; E8 = BEAT / 2; E16 = BEAT / 4
 OFF = (int(S['s3']) % 12) / FPS
-C = {'C': [48, 55, 60, 64], 'Am': [45, 52, 57, 60], 'F': [41, 48, 53, 57], 'G': [43, 50, 55, 59], 'Dm': [38, 45, 50, 53], 'Em': [40, 47, 52, 55]}
+def pluck(f, d=.45, bright=1.0, vel=1.0):  # serra filtrada: harmônicos agudos decaem mais rápido
+    L_ = int(d*SR); t = np.arange(L_)/SR; s = np.zeros(L_)
+    for k in range(1, 14):
+        if f*k > 12000: break
+        s += ((-1)**k / k) * np.sin(2*np.pi*f*k*t + .3*k) * np.exp(-t*(6 + 9*k/bright))
+    return s * env(L_, d*.6, .002) * vel * .6
+def bassn(f, d=.18):
+    L_ = int(d*SR); t = np.arange(L_)/SR
+    s = np.sin(2*np.pi*f*t) + .35*np.sin(4*np.pi*f*t)*np.exp(-t/.05) + .15*np.sin(6*np.pi*f*t)*np.exp(-t/.03)
+    e = np.ones(L_); a = int(.004*SR); r = int(.03*SR); e[:a] = np.linspace(0, 1, a); e[-r:] = np.linspace(1, 0, r)
+    return s * e * .7
+def kick():
+    L_ = int(.3*SR); t = np.arange(L_)/SR; f = 48 + 110*np.exp(-t/.03)
+    return np.tanh(1.6*np.sin(2*np.pi*np.cumsum(f)/SR)*env(L_, .13, .001)) + .3*click()[:L_].sum()*0
+def clap():
+    L_ = int(.22*SR); s = band_noise(.22, 1400, 1200, .5); e = np.zeros(L_)
+    for o in (0, .011, .022): i = int(o*SR); e[i:] += env(L_-i, .05 if o == .022 else .006, .0005)
+    return s * e * .7
+def hat(open_=False):
+    d = .2 if open_ else .05; s = band_noise(d, 9000, 9000, .25)
+    return s * env(len(s), .07 if open_ else .015, .0005)
+def shaker():
+    s = band_noise(.07, 6500, 6500, .3); t = np.arange(len(s))/SR
+    return s * np.sin(np.pi*t/.07)**2 * .5
+CH = {'C': (48, [60, 64, 67]), 'G': (43, [59, 62, 67]), 'Am': (45, [60, 64, 69]), 'F': (41, [60, 65, 69]),
+      'Dm': (38, [62, 65, 69]), 'Em': (40, [59, 64, 67])}
+BRIGHT = ['C', 'G', 'Am', 'F']; TENSE = ['Am', 'F', 'Dm', 'Em']; FINAL = ['F', 'G', 'Am', 'G', 'F', 'G', 'C', 'C']
 problem = [(G('s2', 10), G('s2', 154)), (G('s3', 0), G('s3', L['cut'])), (G('s4', 0), G('s4', 100)), (G('s5', 0), G('s5', 142))]
 in_problem = lambda t: any(a <= t < b for a, b in problem)
-final_lift = G('s5', 158)
-t = OFF; k = 0
-bright = ['C', 'G', 'Am', 'F']; dark = ['Am', 'Em', 'Dm', 'Am']
-melody_b = [76, 79, 81, 79, 76, 74, 72, 74]
-while t < TOTAL / FPS:
+final_lift = G('s5', 158); sil0 = G('s3', L['cut']); sil1 = G('s3', L['silEnd'])
+HOOK = [0, 2, 4, 2, 7, 4, 2, 0, 0, 2, 4, 7, 9, 7, 4, 2]  # graus (semitons a partir da tônica do acorde)
+bar = 0; t = OFF
+while t < TOTAL/FPS:
     prob = in_problem(t); fin = t >= final_lift
-    ch = (['F', 'G', 'C', 'C'] if fin else dark if prob else bright)[k % 4]
-    notes = C[ch]
-    add(mus, t, pad([midi(m) for m in notes[1:]], BEAT*2 + .8), 0, .09 if prob else .11)
-    add(mus, t, piano(midi(notes[0]), 3, .7), -.1, .55)
-    # acordes arpejados suaves
-    for j, m in enumerate(notes[1:]):
-        add(mus, t + j*.06, piano(midi(m + 12), 2.2, .5 if prob else .6), (j - 1)*.3, .35)
-    # melodia leve nas soluções e no final
+    ch = (FINAL[bar % 8] if fin else TENSE[bar % 4] if prob else BRIGHT[bar % 4]); root, tri = CH[ch]
+    for b in range(4):
+        tb = t + b*BEAT
+        if sil0 - .05 <= tb < sil1: continue
+        intro = tb < G('s1', 28)
+        # bateria: bumbo 1 e 3 (4 no final), palma 2 e 4, chimbal no contratempo, shaker em semicolcheias
+        if not intro:
+            if b in (0, 2) or (fin and b in (1, 3)) or (not prob and b == 3 and bar % 2): add(mus, tb, kick(), 0, .55 if not prob else .4)
+            if b in (1, 3) and not prob: add(mus, tb, clap(), .05, .32)
+            if b in (1, 3) and prob: add(mus, tb, clap(), .05, .16)
+            add(mus, tb + E8, hat(b == 3 and not prob), .3, .14)
+            for s_ in range(4): add(mus, tb + s_*E16, shaker(), -.35, .05 + .03*(s_ % 2))
+        # baixo em colcheias com oitava saltando
+        for s_ in range(2):
+            m = root + (12 if (s_ == 1 and not prob) else 0)
+            add(mus, tb + s_*E8, bassn(midi(m), E8*.85), 0, .42 if not intro else .25)
+        # acordes em stab (contratempo) e arpejo pluck
+        add(mus, tb + E8, sum(np.pad(p_, (0, 0)) for p_ in [pluck(midi(n), .25, .7, .5) for n in tri]), 0, .26)
+        for s_ in range(2):
+            n_ = tri[(b*2 + s_) % 3] + 12
+            add(mus, tb + s_*E8, pluck(midi(n_), .3, 1.2, .5), (-.4 if s_ else .4), .16 if prob else .2)
+    # gancho melódico nas soluções e no final
     if not prob:
-        for j in range(2):
-            m = melody_b[(k*2 + j) % len(melody_b)] + (2 if fin else 0)
-            add(mus, t + j*BEAT, piano(midi(m), 1.8, .5), .25, .3)
-    t += BEAT * 2; k += 1
-add(mus, final_lift, pad([midi(m) for m in [60, 64, 67, 72, 76]], 3.6, att=.6, rel=1.8), 0, .16)
-# entra suave no início, volta depois do silêncio, se abre no fim
+        for j in range(8):
+            if (bar + j) % 3 == 2 and not fin: continue
+            tj = t + j*E8
+            if sil0 - .05 <= tj < sil1: continue
+            add(mus, tj, pluck(midi(root + 24 + HOOK[(bar*8 + j) % 16]), .4, 1.6, .7), .15, .2 if not fin else .26)
+    t += 4*BEAT; bar += 1
+add(mus, final_lift - .6, whoosh(.7, 300, 5000, .5), 0, .25)  # subida para o final
+# entra no início, volta com um "drop" depois do silêncio, fecha no fim
 g = np.ones(n)
-a0 = int(.6*SR); g[:a0] = np.linspace(0, 1, a0)**2
-i0 = int(G('s3', L['silEnd'])*SR); i1 = int((G('s3', L['silEnd']) + .5)*SR); g[i0:i1] = np.linspace(0, 1, i1-i0)**2
-i2 = int((TOTAL/FPS - 1.2)*SR); g[i2:] = np.linspace(1, 0, n-i2)**2
+a0 = int(.4*SR); g[:a0] = np.linspace(0, 1, a0)**2
+i0 = int(sil1*SR); i1 = int((sil1 + .15)*SR); g[i0:i1] = np.linspace(0, 1, i1-i0)
+i2 = int((TOTAL/FPS - .9)*SR); g[i2:] = np.linspace(1, 0, n-i2)**2
 mus *= g[:, None]
 
 # ---------- EFEITOS (cada um reforça uma ação) ----------
@@ -214,7 +255,12 @@ for sc, fr, sig, pan, gg in E: add(sfx, G(sc, fr), sig, pan, gg)
 # leve "ducking": a trilha cede espaço quando há efeitos fortes
 envs = np.abs(sfx).max(1); k_ = int(.08*SR)
 envs = np.convolve(envs, np.ones(k_)/k_, 'same')
-duck = 1 / (1 + 2.5*np.clip(envs, 0, 1))
+duck = 1 / (1 + 1.6*np.clip(envs, 0, 1))
+def lufs_like(x):  # RMS ponderado simples por janelas de 400 ms (só trechos com som)
+    w = int(.4*SR); m = (x**2).mean(1)[: len(x)//w*w].reshape(-1, w).mean(1); m = m[m > 1e-7]
+    return 10*np.log10(m.mean() + 1e-12)
+MUS_DB = L.get('musDb', -15.0)  # trilha X dB abaixo dos efeitos
+mus *= 10 ** ((lufs_like(sfx) + MUS_DB - lufs_like(mus)) / 20)
 mix = mus * duck[:, None] + sfx
 s0 = int(G('s3', L['cut'])*SR); s1 = int(G('s3', L['silEnd'])*SR)
 fd = int(.006*SR); mix[s0-fd:s0] *= np.linspace(1, 0, fd)[:, None]; mix[s0:s1] = 0.0
